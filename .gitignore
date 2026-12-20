@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+dataset/
+outputs/
+*.heic
+*.HEIC
+*.webp
+*.jpg
+*.jpeg
+*.png
+*.tiff

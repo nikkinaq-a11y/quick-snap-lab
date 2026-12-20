@@ -1,0 +1,5 @@
+{
+  "film": 0.75, "warmth": -0.32, "contrast": 0.30, "saturation": 0.06,
+  "softness": 0.20, "grain": 0.22, "flash": 0.72, "fill": 0.70,
+  "ambient": 0.52, "flash_warmth": -0.28, "seed": 42
+}
