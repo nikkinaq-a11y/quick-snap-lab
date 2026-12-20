@@ -1,0 +1,8 @@
+{
+  "version": 3, "type": "color-recipe",
+  "settings": {
+    "warmth": 0, "tint": 0.02, "contrast": 0, "saturation": 0,
+    "shadow_hue": 0.56, "shadow_tint": 0.44,
+    "highlight_hue": 0.10, "highlight_tint": 0.30
+  }
+}

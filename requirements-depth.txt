@@ -1,0 +1,4 @@
+# Optional local depth model. Install into the existing QuickSnap venv.
+torch>=2.2,<3
+transformers>=4.45,<5
+safetensors>=0.4

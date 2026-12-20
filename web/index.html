@@ -13,7 +13,7 @@ aside{background:var(--panel);border:1px solid var(--line);border-radius:var(--r
 </head>
 <body>
 <header>
-  <div><h1>QuickSnap <span>Lab</span></h1><div class="sub">Local film &amp; lighting workbench · v0.2</div></div>
+  <div><h1>QuickSnap <span>Lab</span></h1><div class="sub">Local film &amp; lighting workbench · v0.3</div></div>
   <div class="actions"><div id="status" class="status" role="status"><i class="dot"></i><span>Ready to import</span></div><button id="clearPhoto" disabled>Clear</button><label class="file-button primary" tabindex="0" for="photo">+ Import photo</label><input id="photo" class="file-input" type="file" accept="image/*,.heic,.heif"></div>
 </header>
 <main>
@@ -24,7 +24,7 @@ aside{background:var(--panel);border:1px solid var(--line);border-radius:var(--r
 </div>
 <div class="comparison" id="comparison">
  <article class="tile active"><div class="tile-head">Original <span>Mark subjects for flash</span></div><div class="stage"><div class="photo-frame" id="originalFrame"><img id="original" alt="Original photograph"><canvas id="overlay" class="mask-overlay" aria-label="Draw a flash region or trace an outline over the photograph"></canvas></div></div><div class="tile-foot"><span id="regionCount">0 flash regions</span><button data-zoom="original">Enlarge</button></div></article>
- <article class="tile"><div class="tile-head">Texture only <span>Grain · optics</span></div><div class="stage"><div class="photo-frame"><img id="film" alt="Film emulation result"></div></div><div class="tile-foot"><span>Grain &amp; optional tone</span><button data-zoom="film">Enlarge</button></div></article>
+ <article class="tile"><div class="tile-head">Texture + color <span>Grain · tone</span></div><div class="stage"><div class="photo-frame"><img id="film" alt="Film emulation result"></div></div><div class="tile-foot"><span>Grain &amp; tint</span><button data-zoom="film">Enlarge</button></div></article>
  <article class="tile"><div class="tile-head">Flash only <span>Local illumination</span></div><div class="stage"><div class="photo-frame"><img id="flash" alt="Virtual flash result"></div></div><div class="tile-foot"><span>Manual distance + face regions</span><button data-zoom="flash">Enlarge</button></div></article>
  <article class="tile"><div class="tile-head">Texture + flash <span>Combined output</span></div><div class="stage"><div class="photo-frame"><img id="both" alt="Combined film and flash result"></div></div><div class="tile-foot"><span>Final processing pass</span><button data-zoom="both">Enlarge</button></div></article>
 </div>
@@ -36,40 +36,73 @@ aside{background:var(--panel);border:1px solid var(--line);border-radius:var(--r
 </section>
 <aside>
   <div class="panel-header"><h2>Processing controls</h2><button id="reset">Reset</button></div>
-  <div class="tabs" role="tablist"><button class="selected" data-tab="film" role="tab" aria-selected="true">Grain</button><button data-tab="flash" role="tab" aria-selected="false">Flash</button><button data-tab="debug" role="tab" aria-selected="false">Debug</button></div>
-  <div class="panel-body" id="film-panel" role="tabpanel"><div id="grain-controls"></div><details><summary>Optional optics &amp; color</summary><div id="film-controls" style="margin-top:14px"></div></details></div>
-  <div class="panel-body" id="flash-panel" role="tabpanel" hidden><p class="section-note">Choose a region type, estimate its distance, then mark it on the original. Use an outline to avoid spilling light onto the background.</p>
+  <div class="tabs" role="tablist"><button class="selected" data-tab="film" role="tab" aria-selected="true">Grain</button><button data-tab="color" role="tab" aria-selected="false">Color</button><button data-tab="flash" role="tab" aria-selected="false">Flash</button><button data-tab="depth" role="tab" aria-selected="false">Depth</button><button data-tab="debug" role="tab" aria-selected="false">Debug</button></div>
+  <div class="panel-body" id="film-panel" role="tabpanel"><div id="grain-controls"></div><details><summary>Optional optics</summary><div id="film-controls" style="margin-top:14px"></div></details></div>
+  <div class="panel-body" id="color-panel" role="tabpanel" hidden>
+    <div id="color-controls"></div><button id="saveColorRecipe" style="width:100%;justify-content:center">Save roll color recipe</button>
+    <p class="export-caption">Reuse the tint settings on another photo via Load settings; grain and flash will stay as they are.</p>
+  </div>
+  <div class="panel-body" id="flash-panel" role="tabpanel" hidden><p class="section-note" id="flashModeNote">Choose a region type, estimate its distance, then mark it on the original. Use an outline to avoid spilling light onto the background.</p>
   <div class="control"><label for="regionKind">Next region</label><select id="regionKind" style="width:100%;padding:8px;background:#242924;color:var(--paper);border:1px solid var(--line);border-radius:5px"><option value="subject">Subject ellipse (drag)</option><option value="outline">Subject outline (click points)</option><option value="face">Face shadow fill (drag)</option></select></div>
-  <div class="control"><label for="regionMeters">Estimated distance <output id="distanceValue">1.5 m</output></label><input id="regionMeters" type="range" min="1" max="8" step=".1" value="1.5"><div class="hint">Applies to the next region. Not measured depth.</div></div>
+  <div class="control"><label for="regionMeters">Estimated distance <output id="distanceValue">1.5 m</output></label><input id="regionMeters" type="range" min="1" max="8" step=".1" value="1.5"><div class="hint" id="distanceHint">Applies to the next region. Not measured depth.</div></div>
   <div class="mask-tools" id="outlineActions" style="display:none"><button id="finishOutline" disabled>Finish outline</button><button id="cancelOutline">Cancel</button></div><div class="mask-tools"><button id="undoRegion" disabled>Undo region</button><button id="clearRegions" disabled>Clear regions</button></div><label class="check"><input type="checkbox" id="showRegions" checked>Show region outlines</label><div class="rule"></div><div id="flash-controls"></div></div>
-  <div class="panel-body" id="debug-panel" role="tabpanel" hidden><p class="section-note">White areas are selected for illumination. The mask shows coverage, not distance, actual depth or brightness.</p><img id="mask" class="mask-preview" alt="Computed virtual flash region mask"><div class="sub" id="maskNote">Import a photo and draw regions to inspect the mask.</div><div class="rule"></div><button id="reseed">Reseed grain</button><div class="sub" style="margin-top:7px">Seed: <span id="seedValue">42</span></div></div>
-  <div class="export-panel"><div class="row"><select id="variant" aria-label="Export variant"><option value="both">Texture + flash</option><option value="grain">Grain only</option><option value="film">Texture only</option><option value="flash">Flash only</option><option value="original">Original (sRGB copy)</option></select><select id="format" aria-label="Export format" style="width:90px"><option value="jpeg">JPEG</option><option value="png">PNG</option></select></div><button class="primary" id="export" disabled>Export image</button><div style="display:flex;gap:6px;margin-top:8px"><button id="saveSettings" style="flex:1;justify-content:center;font-size:11px">Save settings</button><label class="file-button" for="loadSettings" style="flex:1;justify-content:center;font-size:11px">Load settings</label><input id="loadSettings" class="file-input" type="file" accept=".json,application/json"></div><div class="export-caption">Full-size processing up to 12 MP. Photos remain on this computer.</div></div>
+  <div class="panel-body" id="depth-panel" role="tabpanel" hidden>
+    <p class="section-note">Use an aligned grayscale depth map or estimate relative depth on your Mac. Near and far distances are calibration guesses, not LiDAR measurements.</p>
+    <button id="estimateDepth" style="width:100%;justify-content:center" disabled>Estimate depth locally</button>
+    <div id="estimatorHint" class="sub" style="margin:6px 0 12px">Optional local model; first use downloads weights.</div>
+    <label class="file-button" style="width:100%;justify-content:center" for="depthFile">Import grayscale depth map</label><input type="file" class="file-input" id="depthFile" accept="image/png,image/tiff,image/jpeg" disabled>
+    <div id="depthSource" class="sub" style="margin-top:8px">No depth map loaded.</div>
+    <img id="depthPreview" alt="Aligned relative-depth map" class="mask-preview" style="margin-top:8px;cursor:zoom-in">
+    <label class="check"><input id="depthEnabled" type="checkbox" checked disabled>Use depth-guided flash</label>
+    <button id="removeDepth" style="margin:8px 0;width:100%;justify-content:center" disabled>Remove depth map</button>
+    <div class="rule"></div>
+    <div class="control"><label for="depthMode">Map convention</label><select id="depthMode" style="width:100%;padding:8px;background:#242924;color:var(--paper);border:1px solid var(--line);border-radius:5px"><option value="0">White near · relative inverse depth</option><option value="1">White far · relative linear depth</option></select></div>
+    <div id="depth-controls"></div>
+    <img id="normalsPreview" class="mask-preview" alt="Approximate surface normal visualization" style="cursor:zoom-in">
+    <div id="normalsNote" class="sub" hidden>Estimated surface directions; blue faces the camera.</div>
+  </div>
+  <div class="panel-body" id="debug-panel" role="tabpanel" hidden><p class="section-note">Manual mode: white is region coverage. Depth mode: brighter areas receive more approximate incident light (clipped for display).</p><img id="mask" class="mask-preview" alt="Computed virtual flash region mask"><div class="sub" id="maskNote">Import a photo and draw regions to inspect the mask.</div><div class="rule"></div><button id="reseed">Reseed grain</button><div class="sub" style="margin-top:7px">Seed: <span id="seedValue">42</span></div></div>
+  <div class="export-panel"><div class="row"><select id="variant" aria-label="Export variant"><option value="both">Texture + flash</option><option value="grain">Grain only</option><option value="color">Color only</option><option value="film">Texture only</option><option value="flash">Flash only</option><option value="original">Original (sRGB copy)</option></select><select id="format" aria-label="Export format" style="width:90px"><option value="jpeg">JPEG</option><option value="png">PNG</option></select></div><button class="primary" id="export" disabled>Export image</button><div style="display:flex;gap:6px;margin-top:8px"><button id="saveSettings" style="flex:1;justify-content:center;font-size:11px">Save settings</button><label class="file-button" for="loadSettings" style="flex:1;justify-content:center;font-size:11px">Load settings</label><input id="loadSettings" class="file-input" type="file" accept=".json,application/json"></div><div class="export-caption">Full-size processing up to 12 MP. Photos remain on this computer.</div></div>
 </aside>
 </main>
 <dialog id="zoomDialog" class="dialog"><header><strong id="zoomTitle">Preview</strong><button class="close" id="closeDialog">Close</button></header><img id="zoomImage" alt="Enlarged photo"></dialog>
 <script>
-const $=id=>document.getElementById(id), defaults={film:1,warmth:0,contrast:0,saturation:0,softness:0,grain:.38,grain_size:.45,grain_color:.18,flash:.82,fill:.82,ambient:.62,flash_warmth:0,seed:42};
+const $=id=>document.getElementById(id), defaults={film:1,warmth:0,tint:0,shadow_hue:.57,shadow_tint:0,highlight_hue:.10,highlight_tint:0,contrast:0,saturation:0,softness:0,grain:.38,grain_size:.45,grain_color:.18,flash:.82,fill:.82,ambient:.62,flash_warmth:0,depth_enabled:1,depth_near:1.5,depth_far:5,depth_mode:0,normal_strength:.6,diagonal_fov:84,seed:42};
 const defGrain=[["grain","Grain amount",0,1,"Strength of density fluctuations"],["grain_size","Grain size",0,1,"Fine ← → clustered"],["grain_color","Color grain",0,1,"Independent RGB layer variation"]];
-const defFilm=[["film","Texture strength",0,1,"Master blend for grain and optional optics"],["softness","Optical softness",0,1,"Reduce micro-sharpness"],["warmth","Color temperature",-1,1,"Cooler ← → warmer"],["contrast","Contrast",0,1,"Midtone contrast"],["saturation","Saturation",-1,1,"Color intensity"]];
+const defFilm=[["film","Texture strength",0,1,"Master blend for grain, optics and color"],["softness","Optical softness",0,1,"Reduce micro-sharpness"]];
+const defColor=[["warmth","Temperature",-1,1,"Cooler ← → warmer"],["tint","Green / magenta tint",-1,1,"Green ← → magenta"],["shadow_hue","Shadow hue",0,1,"Select a color direction"],["shadow_tint","Shadow tint amount",0,1,"Tint darker tones"],["highlight_hue","Highlight hue",0,1,"Select a color direction"],["highlight_tint","Highlight tint amount",0,1,"Tint lighter tones"],["contrast","Contrast",0,1,"Midtone contrast"],["saturation","Saturation",-1,1,"Color intensity"]];
+const defDepth=[["depth_near","Near distance",.7,8,"Estimated nearest distance in meters",.1],["depth_far","Far distance",1,20,"Estimated distant background distance",.1],["normal_strength","Surface orientation",0,1,"0 = distance only; higher = more normal-aware"],["diagonal_fov","Diagonal field of view",40,110,"Approximate camera angle",1]];
 const defFlash=[["flash","Flash intensity",0,1,"Added front illumination"],["fill","Shadow fill",0,1,"Local face shadow lift (mark face regions)"],["ambient","Ambient reduction",0,1,"Reduce ambient exposure before adding flash"],["flash_warmth","Flash warmth",-1,1,"Cooler ← → warmer"]];
-let settings={...defaults},regions=[],token=null,filename="photo",drag=null,loading=false,dirty=false,processing=false,timer=null,refs=[],requestId=0,photoInfo=null,outline=[];
+let settings={...defaults},regions=[],token=null,filename="photo",drag=null,loading=false,dirty=false,processing=false,timer=null,refs=[],requestId=0,photoInfo=null,outline=[],depthInfo=null,depthBusy=false,depthEstimator=false;
 const img=$("original"),canvas=$("overlay"),ctx=canvas.getContext("2d");
 function alertError(text=""){$("error").textContent=text;$("error").classList.toggle("visible",!!text)}
 function status(text,busy=false,error=false){$("status").className="status"+(busy?" busy":"")+(error?" error":"");$("status").querySelector("span").textContent=text;}
-function buildControls(target,defs){for(const [key,label,min,max,hint] of defs){const block=document.createElement("div");block.className="control";block.innerHTML='<label for="ctl-'+key+'">'+label+'<output id="val-'+key+'"></output></label><input id="ctl-'+key+'" type="range" min="'+min+'" max="'+max+'" step="0.01"><div class="hint">'+hint+'</div>';$(target).appendChild(block);const input=$("ctl-"+key);input.addEventListener("input",()=>{settings[key]=Number(input.value);updateValue(key);schedule()});}}
-function updateValue(k){if($("ctl-"+k)){$("ctl-"+k).value=settings[k];$("val-"+k).textContent=Math.round(settings[k]*100)+(k==="warmth"||k==="flash_warmth"||k==="saturation"?"":"%")}}
-function syncControls(){for(const k in settings)updateValue(k);$("seedValue").textContent=settings.seed}
-buildControls("grain-controls",defGrain);buildControls("film-controls",defFilm);buildControls("flash-controls",defFlash);syncControls();
+function buildControls(target,defs){
+ for(const [key,label,min,max,hint,step=.01] of defs){const block=document.createElement("div");block.className="control";
+ block.innerHTML='<label for="ctl-'+key+'">'+label+'<output id="val-'+key+'"></output></label><input id="ctl-'+key+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'"><div class="hint">'+hint+'</div>';
+ $(target).appendChild(block);const input=$("ctl-"+key);
+ if(key.endsWith("_hue")){input.style.background="linear-gradient(90deg,#f66,#fd6,#6f6,#6ff,#66f,#f6f,#f66)";input.style.borderRadius="5px"}
+ input.addEventListener("input",()=>{settings[key]=Number(input.value);if(key==="depth_near"||key==="depth_far"){settings.depth_far=Math.max(settings.depth_near+.2,settings.depth_far);updateValue("depth_far")}updateValue(key);schedule()});
+ }}
+function updateValue(k){
+ if($("ctl-"+k)){const input=$("ctl-"+k),out=$("val-"+k);input.value=settings[k];
+ if(k==="depth_near"||k==="depth_far")out.textContent=settings[k].toFixed(1)+" m";
+ else if(k==="diagonal_fov")out.textContent=Math.round(settings[k])+"°";
+ else if(k.endsWith("_hue")){out.textContent=Math.round(settings[k]*360)+"°";out.style.color="hsl("+Math.round(settings[k]*360)+",85%,74%)";input.style.accentColor=out.style.color}
+ else out.textContent=Math.round(settings[k]*100)+(["warmth","flash_warmth","tint","saturation"].includes(k)?"":"%");
+ }}
+function syncControls(){for(const k in settings)updateValue(k);$("seedValue").textContent=settings.seed;$("depthMode").value=String(settings.depth_mode);$("depthEnabled").checked=settings.depth_enabled>=.5}
+buildControls("grain-controls",defGrain);buildControls("film-controls",defFilm);buildControls("color-controls",defColor);buildControls("flash-controls",defFlash);buildControls("depth-controls",defDepth);syncControls();
 function tab(name){for(const btn of document.querySelectorAll("[data-tab]")){const active=btn.dataset.tab===name;btn.classList.toggle("selected",active);btn.setAttribute("aria-selected",active);$(btn.dataset.tab+"-panel").hidden=!active}}
 document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>tab(b.dataset.tab)));
 function regionUI(){$("regionCount").textContent=regions.length+" flash region"+(regions.length===1?"":"s");$("undoRegion").disabled=!regions.length;$("clearRegions").disabled=!regions.length;$("finishOutline").disabled=outline.length<3;$("outlineActions").style.display=$("regionKind").value==="outline"?"grid":"none";drawRegions()}
 function drawRegions(){
  if(!img.complete||!img.naturalWidth)return;const w=img.clientWidth,h=img.clientHeight;if(!w||!h)return;
  const dpr=window.devicePixelRatio||1;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);
- if(!$("showRegions").checked)return;const shapes=[...regions];if(drag){shapes.push(ellipse(drag.start,drag.end))}
+ if(!$("showRegions").checked)return;const shapes=depthActive()?regions.filter(r=>r.kind==="face"):[...regions];if(drag){shapes.push(ellipse(drag.start,drag.end))}
  for(const r of shapes){ctx.save();ctx.beginPath();if(r.points){r.points.forEach((p,i)=>i?ctx.lineTo(p.x*w,p.y*h):ctx.moveTo(p.x*w,p.y*h));ctx.closePath()}else ctx.ellipse(r.x*w,r.y*h,r.rx*w,r.ry*h,0,0,Math.PI*2);
  ctx.fillStyle=r.kind==="face"?"rgba(160,214,246,.10)":"rgba(216,234,172,.08)";ctx.fill();ctx.setLineDash([6,4]);ctx.strokeStyle=r.kind==="face"?"#b0ddfa":"#e6f5b2";ctx.lineWidth=1.5;ctx.stroke();
- const p=r.points?r.points[0]:r;ctx.font="11px system-ui";ctx.fillStyle="#151816bb";ctx.fillRect(p.x*w+3,p.y*h-15,47,17);ctx.fillStyle="#fff";ctx.fillText((r.meters||1.5).toFixed(1)+" m",p.x*w+7,p.y*h-3);ctx.restore()}
+ const p=r.points?r.points[0]:r;ctx.font="11px system-ui";ctx.fillStyle="#151816bb";ctx.fillRect(p.x*w+3,p.y*h-15,47,17);ctx.fillStyle="#fff";ctx.fillText(depthActive()?"face":(r.meters||1.5).toFixed(1)+" m",p.x*w+7,p.y*h-3);ctx.restore()}
  if(outline.length){ctx.save();ctx.beginPath();outline.forEach((p,i)=>i?ctx.lineTo(p.x*w,p.y*h):ctx.moveTo(p.x*w,p.y*h));ctx.strokeStyle="#e6f5b2";ctx.lineWidth=2;ctx.stroke();for(const p of outline){ctx.beginPath();ctx.arc(p.x*w,p.y*h,3,0,Math.PI*2);ctx.fillStyle="#e6f5b2";ctx.fill()}ctx.restore()}
 }
 function point(e){let b=canvas.getBoundingClientRect();return {x:Math.min(1,Math.max(0,(e.clientX-b.left)/b.width)),y:Math.min(1,Math.max(0,(e.clientY-b.top)/b.height))}}
@@ -86,13 +119,49 @@ canvas.addEventListener("pointercancel",()=>{drag=null;drawRegions()}); $("showR
 img.onload=drawRegions;new ResizeObserver(drawRegions).observe($("originalFrame"));
 $("undoRegion").onclick=()=>{regions.pop();regionUI();schedule()};$("clearRegions").onclick=()=>{regions=[];outline=[];regionUI();schedule()};
 async function jsonResponse(response){let data=await response.json();if(!response.ok)throw new Error(data.error||"Request failed");return data}
-async function loadPhoto(file){if(!file||loading)return;loading=true;requestId++;alertError();status("Importing…",true);$("export").disabled=true;try{const data=await jsonResponse(await fetch("/api/load",{method:"POST",body:file}));const previousToken=token;token=data.token;photoInfo=data;filename=file.name.replace(/\.[^.]+$/,"");regions=[];outline=[];img.src=data.original;for(const name of ["film","flash","both"])$(name).src=data.original;$("comparison").classList.add("ready");$("empty").style.display="none";$("metadata").textContent=file.name+"  ·  "+data.original_size.join(" × ")+(data.width!==data.original_size[0]?"  ·  export capped to "+data.width+" × "+data.height:"");$("clearPhoto").disabled=false;$("zoomBoth").disabled=false;$("mask").style.display="none";regionUI();if(previousToken)fetch("/api/clear",{method:"POST",body:JSON.stringify({token:previousToken})}).catch(()=>{});schedule(true)}catch(e){alertError(e.message);status("Import failed",false,true);if(token)$("export").disabled=false}finally{loading=false;$("photo").value="";if(dirty)schedule(true)}}
+function depthActive(){return !!depthInfo&&settings.depth_enabled>=.5}
+function depthUI(){
+ const active=depthActive();
+ $("estimateDepth").disabled=!token||!depthEstimator||depthBusy;
+ $("depthFile").disabled=!token||depthBusy;
+ $("removeDepth").disabled=!token||!depthInfo||depthBusy;
+ $("depthEnabled").disabled=!depthInfo||depthBusy;
+ $("depthEnabled").checked=settings.depth_enabled>=.5;
+ $("depthSource").textContent=depthInfo?depthInfo.source:"No depth map loaded.";
+ $("estimatorHint").textContent=depthEstimator?"Runs locally. First use downloads model weights.":"Install optional dependencies in Terminal: pip install -r requirements-depth.txt";
+ $("depthPreview").style.display=depthInfo?"block":"none";
+ if(!depthInfo){$("depthPreview").removeAttribute("src");$("normalsPreview").removeAttribute("src");$("normalsPreview").style.display="none";$("normalsNote").hidden=true}
+ $("regionMeters").disabled=active;
+ $("distanceHint").textContent=active?"Depth map sets distance. This control is for manual mode.":"Applies to the next region. Not measured depth.";
+ $("flashModeNote").textContent=active?"Depth controls full-frame flash. Mark face regions for extra local shadow fill. Disable depth to use manual subject outlines.":"Choose a region type, estimate its distance, then mark it on the original.";
+ for(const opt of $("regionKind").options)opt.disabled=active&&opt.value!=="face";
+ if(active){$("regionKind").value="face";outline=[]}
+ regionUI();
+}
+function clearDepthView(){depthInfo=null;depthUI()}
+async function requestDepth(file){
+ if(!token||depthBusy)return;const current=token;depthBusy=true;requestId++;depthUI();status(file?"Importing depth…":"Estimating relative depth locally…",true);alertError();
+ try {
+ const path=file?"/api/depth/import?token="+encodeURIComponent(current):"/api/depth/estimate";
+ const data=await jsonResponse(await fetch(path,{method:"POST",body:file||JSON.stringify({token:current})}));
+ if(current!==token)return;depthInfo=data;$("depthPreview").src=data.preview;settings.depth_enabled=1;if(!file)settings.depth_mode=0;syncControls();depthUI();schedule(true);
+ }catch(e){if(current===token){alertError(e.message);status("Depth unavailable",false,true)}}finally{depthBusy=false;depthUI();if(dirty&&token)schedule(true)}
+}
+$("depthFile").onchange=e=>{const f=e.target.files[0];if(f)requestDepth(f);e.target.value=""};
+$("estimateDepth").onclick=()=>requestDepth(null);
+$("removeDepth").onclick=async()=>{if(!token||depthBusy)return;const current=token;depthBusy=true;depthUI();try{await jsonResponse(await fetch("/api/depth/clear",{method:"POST",body:JSON.stringify({token:current})}));if(current===token){clearDepthView();schedule(true)}}catch(e){alertError(e.message)}finally{depthBusy=false;depthUI();if(dirty)schedule(true)}};
+$("depthEnabled").onchange=()=>{settings.depth_enabled=$("depthEnabled").checked?1:0;depthUI();schedule()};
+$("depthMode").onchange=()=>{settings.depth_mode=Number($("depthMode").value);schedule()};
+$("depthPreview").onclick=()=>openZoom($("depthPreview").src,"Relative depth (not meters)");
+$("normalsPreview").onclick=()=>openZoom($("normalsPreview").src,"Approximate surface normals");
+async function loadPhoto(file){if(!file||loading||depthBusy)return;loading=true;requestId++;alertError();status("Importing…",true);$("export").disabled=true;try{const data=await jsonResponse(await fetch("/api/load",{method:"POST",body:file}));const previousToken=token;token=data.token;clearDepthView();photoInfo=data;filename=file.name.replace(/\.[^.]+$/,"");regions=[];outline=[];img.src=data.original;for(const name of ["film","flash","both"])$(name).src=data.original;$("comparison").classList.add("ready");$("empty").style.display="none";$("metadata").textContent=file.name+"  ·  "+data.original_size.join(" × ")+(data.width!==data.original_size[0]?"  ·  export capped to "+data.width+" × "+data.height:"");$("clearPhoto").disabled=false;$("zoomBoth").disabled=false;$("mask").style.display="none";regionUI();if(previousToken)fetch("/api/clear",{method:"POST",body:JSON.stringify({token:previousToken})}).catch(()=>{});schedule(true)}catch(e){alertError(e.message);status("Import failed",false,true);if(token)$("export").disabled=false}finally{loading=false;$("photo").value="";if(dirty)schedule(true)}}
 $("photo").onchange=e=>loadPhoto(e.target.files[0]);
 const empty=$("empty");["dragenter","dragover"].forEach(event=>empty.addEventListener(event,e=>{e.preventDefault();empty.classList.add("drag")}));["dragleave","drop"].forEach(event=>empty.addEventListener(event,e=>{e.preventDefault();empty.classList.remove("drag")}));empty.addEventListener("drop",e=>loadPhoto(e.dataTransfer.files[0]));
-$("clearPhoto").onclick=()=>{requestId++;if(token)fetch("/api/clear",{method:"POST",body:JSON.stringify({token})}).catch(()=>{});token=null;dirty=false;clearTimeout(timer);regions=[];outline=[];img.removeAttribute("src");for(const key of ["film","flash","both","mask"])$(key).removeAttribute("src");$("comparison").classList.remove("ready");empty.style.display="flex";$("metadata").textContent="Choose an iPhone photograph to begin.";$("clearPhoto").disabled=true;$("export").disabled=true;$("zoomBoth").disabled=true;$("mask").style.display="none";$("maskNote").textContent="Import a photo and draw regions to inspect the mask.";regionUI();status("Ready to import");alertError()};
+$("clearPhoto").onclick=()=>{requestId++;if(token)fetch("/api/clear",{method:"POST",body:JSON.stringify({token})}).catch(()=>{});token=null;clearDepthView();dirty=false;clearTimeout(timer);regions=[];outline=[];img.removeAttribute("src");for(const key of ["film","flash","both","mask"])$(key).removeAttribute("src");$("comparison").classList.remove("ready");empty.style.display="flex";$("metadata").textContent="Choose an iPhone photograph to begin.";$("clearPhoto").disabled=true;$("export").disabled=true;$("zoomBoth").disabled=true;$("mask").style.display="none";$("maskNote").textContent="Import a photo and draw regions to inspect the mask.";regionUI();status("Ready to import");alertError()};
 function schedule(immediate=false){if(!token)return;dirty=true;clearTimeout(timer);timer=setTimeout(process,immediate?0:180)}
-async function process(){if(processing||loading||!token)return;processing=true;dirty=false;const current=token,id=++requestId;const payload=JSON.stringify({token,settings,regions});status("Processing…",true);try{const data=await jsonResponse(await fetch("/api/process",{method:"POST",headers:{"Content-Type":"application/json"},body:payload}));if(token!==current||id!==requestId)return;for(const key of ["film","flash","both","mask"])$(key).src=data[key];$("mask").style.display="block";$("maskNote").textContent=regions.length?"Manual region coverage.":"No flash region: flash pass is unchanged.";$("export").disabled=false;alertError();status(dirty?"Updating…":"Ready",dirty)}catch(e){if(token===current){alertError(e.message);status("Processing failed",false,true)}}finally{processing=false;if(dirty&&token)schedule(true)}}
-$("reset").onclick=()=>{settings={...defaults};syncControls();schedule()};
+async function process(){if(processing||loading||depthBusy||!token)return;processing=true;dirty=false;const current=token,id=++requestId;const payload=JSON.stringify({token,settings,regions});status("Processing…",true);try{const data=await jsonResponse(await fetch("/api/process",{method:"POST",headers:{"Content-Type":"application/json"},body:payload}));if(token!==current||id!==requestId)return;for(const key of ["film","flash","both","mask"])$(key).src=data[key];$("mask").style.display="block";$("maskNote").textContent=data.depth_active?"Depth-based incident light, relative to 1.5 m (clipped for display).":regions.length?"Manual region coverage.":"No flash region: flash pass is unchanged.";
+ if(data.normals&&depthInfo){$("normalsPreview").src=data.normals;$("normalsPreview").style.display="block";$("normalsNote").hidden=false}$("export").disabled=false;alertError();status(dirty?"Updating…":"Ready",dirty)}catch(e){if(token===current){alertError(e.message);status("Processing failed",false,true)}}finally{processing=false;if(dirty&&token)schedule(true)}}
+$("reset").onclick=()=>{settings={...defaults};syncControls();depthUI();schedule()};
 $("reseed").onclick=()=>{settings.seed=(settings.seed+1)>>>0;syncControls();schedule()};
 function addRefs(files){for(const file of Array.from(files).slice(0,12-refs.length)){const url=URL.createObjectURL(file);refs.push({url,name:file.name})}showRefs()}
 function showRefs(){$("refs").replaceChildren();if(!refs.length){const e=document.createElement("div");e.className="ref-empty";e.textContent="Add real QuickSnap scans to compare colors, lighting and grain.";$("refs").append(e);return}for(const r of refs){const im=document.createElement("img");im.className="ref";im.alt=r.name;im.title=r.name;im.src=r.url;im.style.cursor="zoom-in";im.onclick=()=>openZoom(r.url,r.name);$("refs").append(im)}}
@@ -102,7 +171,8 @@ const titles={original:"Original",film:"Texture only",flash:"Flash only",both:"T
 document.querySelectorAll("[data-zoom]").forEach(b=>b.onclick=()=>openZoom($(b.dataset.zoom).src,titles[b.dataset.zoom]));$("zoomBoth").onclick=()=>openZoom($("both").src,titles.both);$("closeDialog").onclick=()=>$("zoomDialog").close();$("zoomDialog").onclick=e=>{if(e.target===$("zoomDialog"))$("zoomDialog").close()};
 function download(data,name){const url=URL.createObjectURL(data);const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
 $("export").onclick=async()=>{if(!token)return;const current=token;const variant=$("variant").value,format=$("format").value;$("export").disabled=true;status("Rendering export…",true);try{const response=await fetch("/api/export",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token,settings,regions,variant,format})});if(!response.ok)throw new Error((await response.json()).error);download(await response.blob(),filename+"-quicksnap-"+variant+"."+(format==="png"?"png":"jpg"));status("Exported")}catch(e){alertError(e.message);status("Export failed",false,true)}finally{if(token===current)$("export").disabled=false}};
-$("saveSettings").onclick=()=>download(new Blob([JSON.stringify({version:2,settings,regions},null,2)],{type:"application/json"}),"quicksnap-settings.json");
+$("saveSettings").onclick=()=>download(new Blob([JSON.stringify({version:3,settings,regions},null,2)],{type:"application/json"}),"quicksnap-settings.json");
+$("saveColorRecipe").onclick=()=>{const recipe=Object.fromEntries(defColor.map(([k])=>[k,settings[k]]));download(new Blob([JSON.stringify({version:3,type:"color-recipe",settings:recipe},null,2)],{type:"application/json"}),"quicksnap-roll-color.json")};
 const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
 function importRegion(r){
  if(!r||typeof r!=="object")return null;
@@ -111,9 +181,21 @@ function importRegion(r){
  if(["x","y","rx","ry"].every(k=>Number.isFinite(r[k])))return{x:clamp(r.x,0,1),y:clamp(r.y,0,1),rx:clamp(r.rx,.015,1.5),ry:clamp(r.ry,.015,1.5),...attrs};
  return null;
 }
-$("loadSettings").onchange=async e=>{try{const file=e.target.files[0];if(!file)return;const data=JSON.parse(await file.text());if(![1,2].includes(data.version)||!data.settings||typeof data.settings!=="object"||!Array.isArray(data.regions))throw new Error("Invalid settings file");settings={...defaults};for(const [k,,lo,hi] of [...defGrain,...defFilm,...defFlash])if(Number.isFinite(data.settings[k]))settings[k]=clamp(data.settings[k],lo,hi);if(Number.isFinite(data.settings.seed))settings.seed=data.settings.seed>>>0;regions=data.regions.slice(0,24).map(importRegion).filter(Boolean);outline=[];syncControls();regionUI();schedule(true)}catch(err){alertError(err.message)}finally{e.target.value=""}};
+$("loadSettings").onchange=async e=>{try{const file=e.target.files[0];if(!file)return;const data=JSON.parse(await file.text());if(![1,2,3].includes(data.version)||!data.settings||typeof data.settings!=="object")throw new Error("Invalid settings file");
+ const recipe=data.type==="color-recipe";
+ if(!recipe){
+ if(!Array.isArray(data.regions))throw new Error("Invalid regions");
+ settings={...defaults};
+ regions=data.regions.slice(0,24).map(importRegion).filter(Boolean);outline=[];
+ if(Number.isFinite(data.settings.seed))settings.seed=data.settings.seed>>>0;
+ if(Number.isFinite(data.settings.depth_enabled))settings.depth_enabled=data.settings.depth_enabled>=.5?1:0;
+ if(Number.isFinite(data.settings.depth_mode))settings.depth_mode=data.settings.depth_mode===1?1:0;
+ }
+ for(const [k,,lo,hi] of (recipe?defColor:[...defGrain,...defFilm,...defColor,...defFlash,...defDepth]))if(Number.isFinite(data.settings[k]))settings[k]=clamp(data.settings[k],lo,hi);
+ settings.depth_far=Math.max(settings.depth_near+.2,settings.depth_far);syncControls();depthUI();schedule(true)
+ }catch(err){alertError(err.message)}finally{e.target.value=""}};
 document.querySelectorAll(".file-button[tabindex]").forEach(e=>e.addEventListener("keydown",k=>{if(k.key==="Enter"||k.key===" "){k.preventDefault();$(e.htmlFor).click()}}));
-fetch("/api/capabilities").then(r=>r.json()).then(c=>{if(c.heic)$("formats").textContent+=" · HEIC";else $("formats").textContent+=" · HEIC optional"}).catch(()=>{});
+fetch("/api/capabilities").then(r=>r.json()).then(c=>{if(c.heic)$("formats").textContent+=" · HEIC";else $("formats").textContent+=" · HEIC optional";depthEstimator=!!c.depth_estimator;depthUI()}).catch(()=>{});
 </script>
 </body>
 </html>

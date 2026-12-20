@@ -1,4 +1,4 @@
-# QuickSnap Lab · v0.2
+# QuickSnap Lab · v0.3
 
 An experimental, local-only workbench for matching iPhone photographs to the look of Fujifilm QuickSnap Flash 400 scans with an independent virtual flash pass.
 
@@ -15,18 +15,39 @@ python app.py
 
 The local server opens http://127.0.0.1:8765. Press Ctrl+C in the terminal to stop. To enable HEIC files, install the optional decoder: `python -m pip install pillow-heif`. The app does not upload photographs to any third-party service. Imports and previews are held in process memory, and exports are explicit downloads. Close the process to clear memory.
 
-## Test v0.2
-1. Import an iPhone photograph; add actual reference scans below the comparison.
-2. Start in **Grain**: adjust amount, size, and color variation. Optional optics/color controls are collapsed and neutral by default. Compare Original with Texture only. Grain only is also available as an export (independent of optional optics/color).
-3. Open **Flash**. Select **Subject outline**, set an estimated distance (1–8 m), click around the subject's silhouette on the original, then Finish outline. For a quick approximation, choose Subject ellipse and drag. For stronger local shadow recovery, choose Face shadow fill and drag around each face. Distances are estimates, not measured or inferred from a depth map.
-4. Adjust flash intensity, ambient exposure reduction, shadow fill, and optional flash warmth. Compare Flash only with Texture + flash. Debug shows region coverage, not depth or relative illumination intensity. Overlapping selections merge by maximum, not addition.
-5. Export PNG (recommended for examining grain without extra JPEG compression) or JPEG. Save/load settings for reproducibility. Regions are normalized to the image frame; reuse them only on the same image composition. Version 1 settings files import, but run through the new v0.2 algorithm rather than reproducing v0.1 output.
+## Test v0.3
+1. Import an iPhone photograph and optionally add real reference scans below the comparison.
+2. In **Grain**, adjust amount, size, and color variation, plus optional optical softness. In **Color**, adjust temperature, green/magenta tint, and independent shadow/highlight hue and tint amount. All grading amounts default to neutral. Save a roll color recipe to reuse the same color settings without replacing grain, lighting, or selection masks. Example uncalibrated recipes are in `profiles/roll_cool_warm.json` and `profiles/roll_green_rose.json`; load via Load settings.
+3. In **Flash**, choose Subject outline or Subject ellipse, estimate distance and mark the subject on the original. Face shadow fill can be marked separately. Compare Flash only and Texture + flash. This manual mode remains available without any depth model.
+4. In **Depth**, either import an oriented, aligned grayscale relative-depth map or optionally estimate one locally (see below). Adjust estimated near and far distances, map convention, surface-orientation influence and camera diagonal field of view. Depth mode illuminates the full frame by distance and approximate surface direction; subject outlines are inactive while depth mode is enabled, but facial shadow regions still add local fill. Disable depth to return to manual flash. The depth preview shows source values, the normal preview shows estimated orientation, and Debug shows approximate incident light, not actual measured depth.
+5. Export PNG for grain inspection (no additional JPEG compression) or JPEG. Export Grain only or Color only to isolate either component. Save/load settings for reproducibility. Full settings include normalized region shapes but do **not** include the depth image; reimport that image to reproduce a depth render. Version 1/2 settings import with the current engine.
+
+### Optional local depth estimation
+
+Install the optional dependencies into the existing virtual environment:
+
+```bash
+python -m pip install -r requirements-depth.txt
+python app.py
+```
+
+Import a photo, open Depth and click Estimate depth locally. On the initial run the model downloads public weights from [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf), licensed Apache 2.0. Images are processed on the user's machine, not uploaded to a remote inference API. If downloads are blocked or unavailable, manual flash and grayscale depth-map import continue to work. The downloadable model and optional dependencies are not installed in the current development environment, so actual pretrained inference and installation on macOS remain unverified.
+
+Alternatively generate a reusable 16-bit grayscale PNG (white = near, relative inverse-depth) using:
+
+```bash
+python depth_estimator.py source.jpg source-depth.png
+```
+
+Import the generated map through the Depth tab. CPU is the default; use `--device mps` for an optional supported Apple Metal device. For manually created maps, the app accepts aligned 8-/16-bit grayscale images with either white-near inverse-depth or white-far linear-depth conventions. The near/far meter values are **user estimates**, not calibrated distances. An actual Apple Photos/LiDAR metric-depth importer has not yet been built.
 
 ## Implementation and limits
 - NumPy/SciPy/Pillow image pipeline with sRGB decoding and approximate linear-light flash changes.
-- v0.2 uses a stochastic two-scale grain field applied to an approximate positive-scan log-transmittance (density) space. Independent grain amount, size, and color-layer variation controls; size scales with the image dimensions. The random field is reproducible for the same seed and dimensions; a downscaled preview and full-resolution export use the same model but not the exact same particles. This is physically motivated, not a measured or calibrated ISO 400 grain stock. Color and optics are optional and default neutral.
-- The flash approximation reduces the ambient exposure, then adds a linear-light term based on manually marked distance, using inverse-square falloff relative to 1.5 m, and an estimate of local shadow contrast. Face regions increase the local shadow fill. A highlight shoulder limits new clipped color values. Neither Spektrafilm nor a generative model is a dependency.
-- A user-drawn outline is preferable to a large ellipse for avoiding wall spill. Imperfect outlines and guessed distances can create visible boundaries. No real specular reflections, cast shadows, missing reflectance recovery, measured/monocular depth, surface normals, or automatic segmentation are implemented.
+- The v0.2 grain model uses a stochastic two-scale grain field applied to an approximate positive-scan log-transmittance (density) space. Independent grain amount, size, and color-layer variation controls; size scales with the image dimensions. The random field is reproducible for the same seed and dimensions; a downscaled preview and full-resolution export use the same model but not the exact same particles. This is physically motivated, not a measured or calibrated ISO 400 grain stock. Color and optics are optional and default neutral.
+- The manual flash approximation reduces the ambient exposure, then adds a linear-light term based on manually marked distance, using inverse-square falloff relative to 1.5 m, and an estimate of local shadow contrast. Face regions increase the local shadow fill. A highlight shoulder limits new clipped color values. Neither Spektrafilm nor a generative model is a dependency.
+- Optional v0.3 geometry accepts relative-depth maps, interpolates approximate camera-space Z using user references, computes normals from a perspective surface, and applies inverse-square illumination with an orientation term. At unreliable discontinuities it falls back to a frontal normal to reduce edge halos. This is approximate 2.5D reconstruction, not measured LiDAR or a true 3D scene. Monocular depth models do not reliably recover detailed facial normals or metric scale.
+- A user-drawn outline is preferable to a large ellipse when using manual flash; inaccurate outlines and guessed distances can still create boundaries. No true specular highlights, occlusion-aware cast shadows, hidden reflectance recovery, actual Apple depth extraction, or automatic segmentation are implemented.
+- The split-tone color controls adjust channels by tonal range while approximately preserving luminance and compressing out-of-gamut colors. Example roll recipes are subjective starting points, not calibrated film profiles. Grain and flash controls are unchanged by importing a color recipe.
 - Real paired photos at matched framing and illumination, full-resolution lab scans with flat patches, and calibrated subject distances are required to choose optical/grain parameters and validate the lighting model. Color changes are not the v0.2 priority.
 - EXIF orientation and embedded ICC profiles are handled when possible; metadata and HDR gain maps are not preserved in exports. Exports are sRGB SDR. Source images above 12 MP are reduced to 12 MP for memory; preview is capped at 1,250 px long edge. Source files are untouched. No ProRAW support in this version.
 - No personal photographs are stored in the repository.
@@ -36,4 +57,4 @@ The local server opens http://127.0.0.1:8765. Press Ctrl+C in the terminal to st
 python -m unittest discover -s tests -v
 ```
 
-Next: paired captures to calibrate grain and flash; automatic person/face masks; Apple auxiliary depth extraction (Swift/ImageIO); an explicitly labeled relative-depth fallback; geometry-aware light direction. Each stage remains independently testable.
+Next: test actual model depth on a Mac, validate orientation against paired flash/no-flash captures; automatic person/face masks; Apple auxiliary depth extraction (Swift/ImageIO); better face geometry and reflectance estimates; calibrated scan and roll matching. Each stage remains independently testable.

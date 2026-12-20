@@ -1,14 +1,16 @@
 """QuickSnap Lab experimental deterministic photographic processing.
 
 Inputs/outputs are sRGB uint8 RGB. Light adjustments operate in linear RGB.
-v0.2: density-domain stochastic grain and region-distance flash approximation.
+v0.3: density-domain grain, optional relative-depth flash, and split color tints.
 Not a measured film stock or true 3D relight.
 """
 from __future__ import annotations
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
+import colorsys
 import numpy as np
 from scipy.ndimage import gaussian_filter
 from PIL import Image, ImageDraw
+from geometry import relative_flash_field
 
 LUMA = np.array([.2126, .7152, .0722], dtype=np.float32)
 
@@ -16,6 +18,11 @@ LUMA = np.array([.2126, .7152, .0722], dtype=np.float32)
 class Settings:
     film: float = 1.0
     warmth: float = 0.0
+    tint: float = 0.0
+    shadow_hue: float = .57
+    shadow_tint: float = 0.0
+    highlight_hue: float = .10
+    highlight_tint: float = 0.0
     contrast: float = 0.0
     saturation: float = 0.0
     softness: float = 0.0
@@ -26,12 +33,19 @@ class Settings:
     fill: float = .82
     ambient: float = .62
     flash_warmth: float = 0.0
+    depth_enabled: float = 1.0
+    depth_near: float = 1.5
+    depth_far: float = 5.0
+    depth_mode: int = 0
+    normal_strength: float = .6
+    diagonal_fov: float = 84
     seed: int = 42
 
     @classmethod
     def from_dict(cls, values: dict | None):
         values = values or {}
         ranges = {"warmth": (-1, 1), "saturation": (-1, 1), "flash_warmth": (-1, 1),
+                  "tint": (-1,1), "depth_near": (.7,8), "depth_far": (1,20), "diagonal_fov": (40,110), "depth_mode": (0,1),
                   "seed": (0, 2**32-1)}
         cleaned = {}
         for f in fields(cls):
@@ -43,7 +57,7 @@ class Settings:
             except (ValueError, TypeError):
                 v = default
             lo, hi = ranges.get(f.name, (0, 1))
-            cleaned[f.name] = int(np.clip(v, lo, hi)) if f.name == "seed" else float(np.clip(v, lo, hi))
+            cleaned[f.name] = int(np.clip(v, lo, hi)) if f.name in ("seed","depth_mode") else float(np.clip(v, lo, hi))
         return cls(**cleaned)
 
 def srgb_to_linear(rgb):
@@ -115,8 +129,17 @@ def flash_fields(shape, regions):
 def subject_mask(shape, regions):
     return flash_fields(shape,regions)[0]
 
-def flash_pass(rgb, s, regions):
-    coverage,incident,face=flash_fields(rgb.shape,regions)
+def flash_pass(rgb, s, regions, depth=None):
+    if depth is not None and s.depth_enabled>=.5:
+        incident=relative_flash_field(depth,rgb.shape,s.depth_near,s.depth_far,s.depth_mode,s.diagonal_fov,s.normal_strength)
+        # In depth mode the full frame receives light by distance/orientation.
+        # Face regions only increase local shadow fill (the map sets distance).
+        face_regions=[dict(r,meters=1.5) for r in (regions or []) if isinstance(r,dict) and r.get("kind")=="face"]
+        face_coverage=subject_mask(rgb.shape,face_regions)
+        face=face_coverage*incident
+        coverage=np.clip(incident,0,1)
+    else:
+        coverage,incident,face=flash_fields(rgb.shape,regions)
     if s.flash == 0 or not np.any(incident):
         return rgb.copy(), coverage
     x=srgb_to_linear(rgb)
@@ -196,6 +219,35 @@ def grain_pass(rgb,s):
     noisy=linear_to_srgb(grain_linear(x,s))
     return to_u8((1-s.film)*(np.asarray(rgb,dtype=np.float32)/255)+s.film*noisy)
 
+def _hue_vector(hue):
+    # Signed channel direction in exposure stops, centered around zero.
+    rgb=np.array(colorsys.hsv_to_rgb(float(hue)%1,1,1),dtype=np.float32)
+    return rgb-rgb.mean()
+
+def apply_tints(x,s):
+    """Luminance-preserving global magenta/green and split-tone adjustments.
+
+    Color stays neutral when the amounts are zero. Shadow/highlight hue selects
+    a direction, not an independent exposure. Compress chroma toward gray only
+    when needed to stay in gamut, preserving luminance and avoiding clipping.
+    """
+    if not (s.tint or s.shadow_tint or s.highlight_tint):
+        return x
+    y=luma(x)
+    shadows=1-smoothstep(.06,.39,y)
+    highlights=smoothstep(.27,.76,y)
+    stops=np.zeros_like(x)
+    stops+=np.array([.22,-.32,.22],dtype=np.float32)*s.tint
+    stops+=shadows[...,None]*s.shadow_tint*.75*_hue_vector(s.shadow_hue)
+    stops+=highlights[...,None]*s.highlight_tint*.75*_hue_vector(s.highlight_hue)
+    adjusted=x*np.exp2(stops)
+    adjusted*= (y/np.maximum(luma(adjusted),1e-8))[...,None]
+    chroma=adjusted-y[...,None]
+    positive=np.max(chroma,axis=-1)
+    negative=np.max(-chroma,axis=-1)
+    cap=np.minimum(1,np.minimum((1-y)/np.maximum(positive,1e-8),y/np.maximum(negative,1e-8)))
+    return np.clip(y[...,None]+chroma*cap[...,None],0,1)
+
 def film_pass(rgb, s):
     if s.film==0:
         return rgb.copy()
@@ -210,7 +262,7 @@ def film_pass(rgb, s):
     y=luma(x)
     # Hue-neutral saturation and controlled highlight compression.
     x=y[...,None]+(x-y[...,None])*(1+.24*s.saturation)
-    x=np.clip(x,0,1)
+    x=apply_tints(np.clip(x,0,1),s)
     encoded=linear_to_srgb(x)
     if s.softness:
         # Suppress microcontrast rather than replacing the photo with soft focus.
@@ -224,19 +276,20 @@ def film_pass(rgb, s):
     original=np.asarray(rgb,dtype=np.float32)/255
     return to_u8(original*(1-s.film)+np.clip(encoded,0,1)*s.film)
 
-def render(rgb, settings=None, regions=None, variant="both"):
+def render(rgb, settings=None, regions=None, variant="both", depth=None):
     s=settings if isinstance(settings,Settings) else Settings.from_dict(settings)
     if variant=="original": return rgb.copy()
     if variant=="film":return film_pass(rgb,s)
     if variant=="grain":return grain_pass(rgb,s)
-    if variant=="mask":return to_u8(subject_mask(rgb.shape,regions))
-    flashed,_=flash_pass(rgb,s,regions)
+    if variant=="color":return film_pass(rgb,replace(s,grain=0,softness=0))
+    flashed,mask=flash_pass(rgb,s,regions,depth)
+    if variant=="mask":return to_u8(mask)
     if variant=="flash":return flashed
     if variant=="both":return film_pass(flashed,s)
     raise ValueError("Unknown render variant")
 
-def render_all(rgb,settings=None,regions=None):
+def render_all(rgb,settings=None,regions=None,depth=None):
     s=settings if isinstance(settings,Settings) else Settings.from_dict(settings)
-    flashed,mask=flash_pass(rgb,s,regions)
+    flashed,mask=flash_pass(rgb,s,regions,depth)
     return {"original":rgb,"film":film_pass(rgb,s),"flash":flashed,
             "both":film_pass(flashed,s),"mask":to_u8(mask)}
