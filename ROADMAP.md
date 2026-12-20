@@ -8,6 +8,7 @@
 - [x] v0.3: relative-depth map import, approximate pinhole normals and distance/orientation-aware flash
 - [x] v0.3: optional local Depth Anything V2 estimator adapter (not inference-tested)
 - [x] v0.4: reference-sampled additive light for under-eye and other localized shadows; separate strength, marking view, light map
+- [x] v0.5: detail-preserving low-frequency lighting lift; regression tests for fine luminance and color variation
 - [ ] Automatic facial landmarks + skin reference sampling (retain manual override); validate across skin tones and lighting
 - [ ] Run local pretrained estimator on real user photos; calibrate near/far and validate geometry
 - [ ] Matched iPhone/QuickSnap indoor and daylight captures; measure grain, exposure and flash ratios

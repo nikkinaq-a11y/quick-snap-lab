@@ -1,7 +1,7 @@
 """QuickSnap Lab experimental deterministic photographic processing.
 
 Inputs/outputs are sRGB uint8 RGB. Light adjustments operate in linear RGB.
-v0.4: reference-sampled additive shadow illumination, grain and depth-guided flash.
+v0.5: detail-preserving shadow illumination, grain and depth-guided flash.
 Not a measured film stock or true 3D relight.
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ class Settings:
     grain_color: float = .18
     flash: float = .82
     fill: float = .82
-    shadow_light: float = .75
+    shadow_light: float = .35
     ambient: float = .62
     flash_warmth: float = 0.0
     depth_enabled: float = 1.0
@@ -170,14 +170,6 @@ def flash_pass(rgb, s, regions, depth=None, diagnostic=False):
     effective=incident+local_strength*fill_factor
     tint=np.array([2**(.35*s.flash_warmth),1,2**(-.45*s.flash_warmth)],dtype=np.float32)
     lit=x*ambient_gain+x*(flash_gain*effective)[...,None]*tint
-    # Add illumination inferred from neighboring skin, separately from x.
-    # No broad ambient or flash changes are introduced by a shadow-only region.
-    if has_shadow and s.shadow_light:
-        extra=additive_shadow_light(x,lit,regions,s.shadow_light,flash_gain,tint,incident if depth_active else None)
-        light_map=to_u8(np.clip(luma(extra)/.35,0,1)) if diagnostic else None
-        lit+=extra
-    else:
-        light_map=np.zeros(rgb.shape[:2],dtype=np.uint8) if diagnostic else None
     # Preserve highlight color ratios and compress new overexposure smoothly.
     peak=lit.max(axis=-1)
     original_peak=x.max(axis=-1)
@@ -185,6 +177,26 @@ def flash_pass(rgb, s, regions, depth=None, diagnostic=False):
     rolled=knee+(1-knee)*(1-np.exp(-np.maximum(peak-knee,0)/(1-knee)))
     target=np.where(peak>knee,np.maximum(np.minimum(original_peak,peak),rolled),peak)
     lit*= (target/np.maximum(peak,1e-8))[...,None]
+    # Estimate localized light after the broad flash shoulder. This avoids
+    # driving already-relit skin back through the steep highlight compression.
+    # Apply a separate gentle shoulder only where additional light would
+    # approach clipping, keeping the correction transparent elsewhere.
+    if has_shadow and s.shadow_light:
+        extra=additive_shadow_light(x,lit,regions,s.shadow_light,flash_gain,tint,incident if depth_active else None)
+        local_lit=lit+extra
+        old_peak=lit.max(axis=-1)
+        new_peak=local_lit.max(axis=-1)
+        local_knee=np.maximum(.88,old_peak)
+        headroom=np.maximum(1-local_knee,1e-6)
+        over=np.maximum(new_peak-local_knee,0)
+        compressed=local_knee-headroom*np.expm1(-over/headroom)
+        local_peak=np.where(new_peak>local_knee,compressed,new_peak)
+        local_lit*= (local_peak/np.maximum(new_peak,1e-8))[...,None]
+        applied=np.maximum(luma(local_lit)-luma(lit),0)
+        light_map=to_u8(np.clip(applied/.35,0,1)) if diagnostic else None
+        lit=local_lit
+    else:
+        light_map=np.zeros(rgb.shape[:2],dtype=np.uint8) if diagnostic else None
     result=(to_u8(linear_to_srgb(lit)),coverage)
     return (*result,light_map) if diagnostic else result
 

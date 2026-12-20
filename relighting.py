@@ -1,6 +1,6 @@
 """Reference-sampled additive shadow illumination in linear RGB.
 
-A nearby patch of the same surface is a proxy for unshadowed reflectance.
+A nearby patch of the same surface is a proxy for unshadowed illumination.
 This is a local illumination estimate, not a face reconstruction or retouch.
 """
 import numpy as np
@@ -22,9 +22,10 @@ def additive_shadow_light(original, lit, regions, strength, flash_gain, tint, de
     """Estimate additional light separately from the existing shadowed pixels.
 
     Shadow regions specify an oval target and a nearby reference point on the
-    same material. Sample robust median RGB at the reference, estimate a
-    low-frequency illumination deficit, and add only missing light. Fine,
-    genuinely dark details receive less fill. Overlaps do not stack.
+    same material. Reference luminance estimates an illumination deficit
+    on a smoothed base layer; modulate the added light by the original
+    local reflectance proxy instead of painting reference RGB over it.
+    Fine relative luminance and color variation survive. Overlaps do not stack.
     """
     h,w = original.shape[:2]
     extra = np.zeros_like(original)
@@ -54,14 +55,15 @@ def additive_shadow_light(original, lit, regions, strength, flash_gain, tint, de
         patch=(xx+.5-sx)**2+(yy+.5-sy)**2<=rad**2
         if not np.any(patch):
             continue
-        ref=np.median(original[c:d,a:b][patch],axis=0)
-        target=float(np.median(_luma(lit[c:d,a:b][patch])))
-        ref_tinted=ref*tint
-        ref_luma=float(_luma(ref_tinted))
-        if ref_luma<=1e-5 or target<=1e-5:
+        # Reference sets light level and a limited color adaptation, never
+        # a replacement skin color.
+        sample=lit[c:d,a:b][patch]
+        target=float(np.median(_luma(sample)))
+        ref_rgb=np.median(sample,axis=0)
+        if target<=1e-5:
             continue
         # Pad the crop for a spatially smooth estimate of the local baseline.
-        sigma=max(.75,min(rx,ry)*.20)
+        sigma=max(.9,min(rx,ry)*.32)
         pad=4*sigma
         a,b=max(0,int(cx-1.15*rx-pad)),min(w,int(cx+1.15*rx+pad)+1)
         c,d=max(0,int(cy-1.15*ry-pad)),min(h,int(cy+1.15*ry+pad)+1)
@@ -69,7 +71,8 @@ def additive_shadow_light(original, lit, regions, strength, flash_gain, tint, de
         dist=np.sqrt(((xx+.5-cx)/rx)**2+((yy+.5-cy)/ry)**2)
         mask=(1-_smoothstep(.50,1.15,dist))*np.clip(weight,0,1)
         y=_luma(original[c:d,a:b])
-        baseline=gaussian_filter(_luma(lit[c:d,a:b]),sigma,mode="reflect")
+        base_rgb=gaussian_filter(lit[c:d,a:b],sigma=(sigma,sigma,0),mode="reflect")
+        baseline=_luma(base_rgb)
         source_base=gaussian_filter(y,sigma,mode="reflect")
         # Protect eyelashes, pupils, nostrils and other dark high-frequency
         # structures based on local contrast, not absolute skin brightness.
@@ -79,12 +82,28 @@ def additive_shadow_light(original, lit, regions, strength, flash_gain, tint, de
         else:
             incident=depth_incident[c:d,a:b]
         amount=np.clip(strength,0,1)*(1-np.exp(-1.5*flash_gain*incident))
-        deficit=np.maximum(target-baseline,0)
-        # Do not raise a pixel already as bright as the neighboring reference.
-        # Use a soft local ceiling on added luma, preserving its fine detail.
-        headroom=np.maximum(target-_luma(lit[c:d,a:b]),0)
-        added=np.minimum(deficit,headroom)*mask*detail*amount
-        candidate=added[...,None]*(ref_tinted/ref_luma)
+        # Factor the patch into a low-frequency lighting base and local
+        # reflectance variation. Adding light to that base, then multiplying
+        # by the original detail ratio, retains pores, freckles, fine tonal
+        # variation and local RGB color detail.
+        # No per-pixel reference ceiling: that flattened brighter texture.
+        local=lit[c:d,a:b]
+        deficit=np.maximum(.94*target-baseline,0)
+        gain=np.minimum(deficit/np.maximum(baseline,1e-5),2.5)
+        gain=gaussian_filter(gain,sigma=max(.5,sigma*.40),mode="reflect")
+        gain*=mask*detail*amount
+        # Added light still depends on the material at EACH pixel. Flash
+        # temperature can tint the contribution; default tint is neutral.
+        base_chroma=base_rgb/np.maximum(baseline[...,None],1e-6)
+        ref_chroma=ref_rgb/max(float(_luma(ref_rgb)),1e-6)
+        # A shadow may inherit the ambient light's color cast. Estimate a
+        # restrained chromatic adaptation of the *added light* only. This
+        # scales local RGB detail; never substitutes the reference color.
+        adaptation=np.clip(ref_chroma/np.maximum(base_chroma,1e-6),.75,1.33)**.6
+        reflected=local*adaptation*tint
+        reflected*=(_luma(local)/np.maximum(_luma(reflected),1e-8))[...,None]
+        candidate=reflected*gain[...,None]
+        added=_luma(candidate)
         previous=extra[c:d,a:b]
         np.copyto(previous,candidate,where=(added>_luma(previous))[...,None])
     return extra

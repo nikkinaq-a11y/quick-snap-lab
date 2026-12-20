@@ -14,7 +14,7 @@ aside{background:var(--panel);border:1px solid var(--line);border-radius:var(--r
 </head>
 <body>
 <header>
-  <div><h1>QuickSnap <span>Lab</span></h1><div class="sub">Local film &amp; lighting workbench · v0.4</div></div>
+  <div><h1>QuickSnap <span>Lab</span></h1><div class="sub">Local film &amp; lighting workbench · v0.5</div></div>
   <div class="actions"><div id="status" class="status" role="status"><i class="dot"></i><span>Ready to import</span></div><button id="clearPhoto" disabled>Clear</button><label class="file-button primary" tabindex="0" for="photo">+ Import photo</label><input id="photo" class="file-input" type="file" accept="image/*,.heic,.heif"></div>
 </header>
 <main>
@@ -68,12 +68,12 @@ aside{background:var(--panel);border:1px solid var(--line);border-radius:var(--r
 </main>
 <dialog id="zoomDialog" class="dialog"><header><strong id="zoomTitle">Preview</strong><button class="close" id="closeDialog">Close</button></header><img id="zoomImage" alt="Enlarged photo"></dialog>
 <script>
-const $=id=>document.getElementById(id), defaults={film:1,warmth:0,tint:0,shadow_hue:.57,shadow_tint:0,highlight_hue:.10,highlight_tint:0,contrast:0,saturation:0,softness:0,grain:.38,grain_size:.45,grain_color:.18,flash:.82,fill:.82,shadow_light:.75,ambient:.62,flash_warmth:0,depth_enabled:1,depth_near:1.5,depth_far:5,depth_mode:0,normal_strength:.6,diagonal_fov:84,seed:42};
+const $=id=>document.getElementById(id), defaults={film:1,warmth:0,tint:0,shadow_hue:.57,shadow_tint:0,highlight_hue:.10,highlight_tint:0,contrast:0,saturation:0,softness:0,grain:.38,grain_size:.45,grain_color:.18,flash:.82,fill:.82,shadow_light:.35,ambient:.62,flash_warmth:0,depth_enabled:1,depth_near:1.5,depth_far:5,depth_mode:0,normal_strength:.6,diagonal_fov:84,seed:42};
 const defGrain=[["grain","Grain amount",0,1,"Strength of density fluctuations"],["grain_size","Grain size",0,1,"Fine ← → clustered"],["grain_color","Color grain",0,1,"Independent RGB layer variation"]];
 const defFilm=[["film","Texture strength",0,1,"Master blend for grain, optics and color"],["softness","Optical softness",0,1,"Reduce micro-sharpness"]];
 const defColor=[["warmth","Temperature",-1,1,"Cooler ← → warmer"],["tint","Green / magenta tint",-1,1,"Green ← → magenta"],["shadow_hue","Shadow hue",0,1,"Select a color direction"],["shadow_tint","Shadow tint amount",0,1,"Tint darker tones"],["highlight_hue","Highlight hue",0,1,"Select a color direction"],["highlight_tint","Highlight tint amount",0,1,"Tint lighter tones"],["contrast","Contrast",0,1,"Midtone contrast"],["saturation","Saturation",-1,1,"Color intensity"]];
 const defDepth=[["depth_near","Near distance",.7,8,"Estimated nearest distance in meters",.1],["depth_far","Far distance",1,20,"Estimated distant background distance",.1],["normal_strength","Surface orientation",0,1,"0 = distance only; higher = more normal-aware"],["diagonal_fov","Diagonal field of view",40,110,"Approximate camera angle",1]];
-const defFlash=[["flash","Flash intensity",0,1,"Added front illumination"],["fill","Shadow fill",0,1,"Broad local face shadow lift"],["shadow_light","Additive shadow light",0,1,"Add missing light using a nearby skin sample"],["ambient","Ambient reduction",0,1,"Reduce ambient exposure before adding flash"],["flash_warmth","Flash warmth",-1,1,"Cooler ← → warmer"]];
+const defFlash=[["flash","Flash intensity",0,1,"Added front illumination"],["fill","Shadow fill",0,1,"Broad local face shadow lift"],["shadow_light","Additive shadow light",0,1,"Lift illumination while retaining fine skin detail; start low"],["ambient","Ambient reduction",0,1,"Reduce ambient exposure before adding flash"],["flash_warmth","Flash warmth",-1,1,"Cooler ← → warmer"]];
 let settings={...defaults},regions=[],token=null,filename="photo",drag=null,loading=false,dirty=false,processing=false,timer=null,refs=[],requestId=0,photoInfo=null,outline=[],pendingShadow=null,depthInfo=null,depthBusy=false,depthEstimator=false;
 const img=$("original"),canvas=$("overlay"),ctx=canvas.getContext("2d");
 function alertError(text=""){$("error").textContent=text;$("error").classList.toggle("visible",!!text)}
@@ -178,8 +178,8 @@ const titles={original:"Original",film:"Texture only",flash:"Flash only",both:"T
 document.querySelectorAll("[data-zoom]").forEach(b=>b.onclick=()=>openZoom($(b.dataset.zoom).src,titles[b.dataset.zoom]));$("shadow_map").onclick=()=>openZoom($("shadow_map").src,"Added shadow light");$("zoomBoth").onclick=()=>openZoom($("both").src,titles.both);$("closeDialog").onclick=()=>$("zoomDialog").close();$("zoomDialog").onclick=e=>{if(e.target===$("zoomDialog"))$("zoomDialog").close()};
 function download(data,name){const url=URL.createObjectURL(data);const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
 $("export").onclick=async()=>{if(!token)return;const current=token;const variant=$("variant").value,format=$("format").value;$("export").disabled=true;status("Rendering export…",true);try{const response=await fetch("/api/export",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token,settings,regions,variant,format})});if(!response.ok)throw new Error((await response.json()).error);download(await response.blob(),filename+"-quicksnap-"+variant+"."+(format==="png"?"png":"jpg"));status("Exported")}catch(e){alertError(e.message);status("Export failed",false,true)}finally{if(token===current)$("export").disabled=false}};
-$("saveSettings").onclick=()=>download(new Blob([JSON.stringify({version:4,settings,regions},null,2)],{type:"application/json"}),"quicksnap-settings.json");
-$("saveColorRecipe").onclick=()=>{const recipe=Object.fromEntries(defColor.map(([k])=>[k,settings[k]]));download(new Blob([JSON.stringify({version:4,type:"color-recipe",settings:recipe},null,2)],{type:"application/json"}),"quicksnap-roll-color.json")};
+$("saveSettings").onclick=()=>download(new Blob([JSON.stringify({version:5,settings,regions},null,2)],{type:"application/json"}),"quicksnap-settings.json");
+$("saveColorRecipe").onclick=()=>{const recipe=Object.fromEntries(defColor.map(([k])=>[k,settings[k]]));download(new Blob([JSON.stringify({version:5,type:"color-recipe",settings:recipe},null,2)],{type:"application/json"}),"quicksnap-roll-color.json")};
 const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
 function importRegion(r){
  if(!r||typeof r!=="object")return null;
@@ -192,7 +192,7 @@ function importRegion(r){
  if(["x","y","rx","ry"].every(k=>Number.isFinite(r[k])))return{x:clamp(r.x,0,1),y:clamp(r.y,0,1),rx:clamp(r.rx,.015,1.5),ry:clamp(r.ry,.015,1.5),...attrs};
  return null;
 }
-$("loadSettings").onchange=async e=>{try{const file=e.target.files[0];if(!file)return;const data=JSON.parse(await file.text());if(![1,2,3,4].includes(data.version)||!data.settings||typeof data.settings!=="object")throw new Error("Invalid settings file");
+$("loadSettings").onchange=async e=>{try{const file=e.target.files[0];if(!file)return;const data=JSON.parse(await file.text());if(![1,2,3,4,5].includes(data.version)||!data.settings||typeof data.settings!=="object")throw new Error("Invalid settings file");
  const recipe=data.type==="color-recipe";
  if(!recipe){
  if(!Array.isArray(data.regions))throw new Error("Invalid regions");
