@@ -1,7 +1,7 @@
 """QuickSnap Lab experimental deterministic photographic processing.
 
 Inputs/outputs are sRGB uint8 RGB. Light adjustments operate in linear RGB.
-v0.3: density-domain grain, optional relative-depth flash, and split color tints.
+v0.4: reference-sampled additive shadow illumination, grain and depth-guided flash.
 Not a measured film stock or true 3D relight.
 """
 from __future__ import annotations
@@ -11,6 +11,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 from PIL import Image, ImageDraw
 from geometry import relative_flash_field
+from relighting import additive_shadow_light
 
 LUMA = np.array([.2126, .7152, .0722], dtype=np.float32)
 
@@ -31,6 +32,7 @@ class Settings:
     grain_color: float = .18
     flash: float = .82
     fill: float = .82
+    shadow_light: float = .75
     ambient: float = .62
     flash_warmth: float = 0.0
     depth_enabled: float = 1.0
@@ -92,6 +94,7 @@ def flash_fields(shape, regions):
     incident=np.zeros_like(coverage)
     face=np.zeros_like(coverage)
     for r in list(regions or [])[:24]:
+        if not isinstance(r,dict) or r.get("kind")=="shadow": continue
         try:
             weight=float(r.get("weight",1))
             meters=float(r.get("meters",1.5))
@@ -129,8 +132,9 @@ def flash_fields(shape, regions):
 def subject_mask(shape, regions):
     return flash_fields(shape,regions)[0]
 
-def flash_pass(rgb, s, regions, depth=None):
-    if depth is not None and s.depth_enabled>=.5:
+def flash_pass(rgb, s, regions, depth=None, diagnostic=False):
+    depth_active=depth is not None and s.depth_enabled>=.5
+    if depth_active:
         incident=relative_flash_field(depth,rgb.shape,s.depth_near,s.depth_far,s.depth_mode,s.diagonal_fov,s.normal_strength)
         # In depth mode the full frame receives light by distance/orientation.
         # Face regions only increase local shadow fill (the map sets distance).
@@ -140,13 +144,16 @@ def flash_pass(rgb, s, regions, depth=None):
         coverage=np.clip(incident,0,1)
     else:
         coverage,incident,face=flash_fields(rgb.shape,regions)
-    if s.flash == 0 or not np.any(incident):
-        return rgb.copy(), coverage
+    broad=bool(np.any(incident))
+    has_shadow=any(isinstance(r,dict) and r.get("kind")=="shadow" for r in (regions or []))
+    if s.flash == 0 or (not broad and not (has_shadow and s.shadow_light)):
+        result=(rgb.copy(),coverage)
+        return (*result,np.zeros(rgb.shape[:2],dtype=np.uint8)) if diagnostic else result
     x=srgb_to_linear(rgb)
     y=luma(x)
     # Ambient exposure is reduced globally, as in a fixed-exposure camera.
     # Then a separate frontal illumination term is added by region and distance.
-    ambient_gain=np.exp2(-2.1*s.ambient*s.flash)
+    ambient_gain=np.exp2(-2.1*s.ambient*s.flash) if broad else 1.0
     flash_gain=np.exp2(1.45*s.flash)-1
     # A local, band-limited proxy for directional shadows. The face selection
     # specifically increases fill; local texture (notably eyes/lips/hair) remains.
@@ -163,6 +170,14 @@ def flash_pass(rgb, s, regions, depth=None):
     effective=incident+local_strength*fill_factor
     tint=np.array([2**(.35*s.flash_warmth),1,2**(-.45*s.flash_warmth)],dtype=np.float32)
     lit=x*ambient_gain+x*(flash_gain*effective)[...,None]*tint
+    # Add illumination inferred from neighboring skin, separately from x.
+    # No broad ambient or flash changes are introduced by a shadow-only region.
+    if has_shadow and s.shadow_light:
+        extra=additive_shadow_light(x,lit,regions,s.shadow_light,flash_gain,tint,incident if depth_active else None)
+        light_map=to_u8(np.clip(luma(extra)/.35,0,1)) if diagnostic else None
+        lit+=extra
+    else:
+        light_map=np.zeros(rgb.shape[:2],dtype=np.uint8) if diagnostic else None
     # Preserve highlight color ratios and compress new overexposure smoothly.
     peak=lit.max(axis=-1)
     original_peak=x.max(axis=-1)
@@ -170,7 +185,8 @@ def flash_pass(rgb, s, regions, depth=None):
     rolled=knee+(1-knee)*(1-np.exp(-np.maximum(peak-knee,0)/(1-knee)))
     target=np.where(peak>knee,np.maximum(np.minimum(original_peak,peak),rolled),peak)
     lit*= (target/np.maximum(peak,1e-8))[...,None]
-    return to_u8(linear_to_srgb(lit)), coverage
+    result=(to_u8(linear_to_srgb(lit)),coverage)
+    return (*result,light_map) if diagnostic else result
 
 def _grain_field(rng, shape, sigma):
     """Two spatial scales approximate dye-cloud texture and small clusters."""
@@ -282,6 +298,7 @@ def render(rgb, settings=None, regions=None, variant="both", depth=None):
     if variant=="film":return film_pass(rgb,s)
     if variant=="grain":return grain_pass(rgb,s)
     if variant=="color":return film_pass(rgb,replace(s,grain=0,softness=0))
+    if variant=="shadow_map":return flash_pass(rgb,s,regions,depth,diagnostic=True)[2]
     flashed,mask=flash_pass(rgb,s,regions,depth)
     if variant=="mask":return to_u8(mask)
     if variant=="flash":return flashed
@@ -290,6 +307,6 @@ def render(rgb, settings=None, regions=None, variant="both", depth=None):
 
 def render_all(rgb,settings=None,regions=None,depth=None):
     s=settings if isinstance(settings,Settings) else Settings.from_dict(settings)
-    flashed,mask=flash_pass(rgb,s,regions,depth)
+    flashed,mask,shadow_map=flash_pass(rgb,s,regions,depth,diagnostic=True)
     return {"original":rgb,"film":film_pass(rgb,s),"flash":flashed,
-            "both":film_pass(flashed,s),"mask":to_u8(mask)}
+            "both":film_pass(flashed,s),"mask":to_u8(mask),"shadow_map":shadow_map}

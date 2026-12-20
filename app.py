@@ -165,7 +165,7 @@ class Handler(BaseHTTPRequestHandler):
                 if route=="/api/process":
                     with RENDER_LOCK:
                         results=render_all(arr,settings,regions,depth)
-                        response={k:data_url(v,"PNG" if k=="mask" else "JPEG") for k,v in results.items()}
+                        response={k:data_url(v,"PNG" if k in ("mask","shadow_map") else "JPEG") for k,v in results.items()}
                         if depth is not None:
                             visual=resize_float(depth,arr.shape[:2])
                             z=relative_to_z(visual,settings.depth_near,settings.depth_far,settings.depth_mode)

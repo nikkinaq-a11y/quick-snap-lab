@@ -35,7 +35,7 @@ class LocalApiTests(unittest.TestCase):
         data=json.loads(self.request("/api/load",b.getvalue()))
         params={"token":data["token"],"settings":{"grain":0},"regions":[{"x":.5,"y":.5,"rx":.2,"ry":.3,"kind":"face","meters":1.5},{"points":[{"x":.2,"y":.2},{"x":.8,"y":.2},{"x":.8,"y":.8},{"x":.2,"y":.8}],"meters":1.8}]}
         results=json.loads(self.request("/api/process",json.dumps(params).encode()))
-        for key in ("original","film","flash","both","mask"):
+        for key in ("original","film","flash","both","mask","shadow_map"):
             raw=base64.b64decode(results[key].split(",",1)[1])
             im=Image.open(io.BytesIO(raw))
             self.assertEqual(im.size,(160,120))
@@ -45,6 +45,22 @@ class LocalApiTests(unittest.TestCase):
         grain=self.request("/api/export",json.dumps({**params,"variant":"grain","format":"png"}).encode())
         self.assertEqual(Image.open(io.BytesIO(grain)).size,(160,120))
         self.assertTrue(json.loads(self.request("/api/clear",json.dumps({"token":data["token"]}).encode()))["ok"])
+
+    def test_additive_shadow_http(self):
+        source=np.full((120,160,3),(165,120,95),dtype=np.uint8)
+        source[45:75,35:75]=(80,57,46)
+        b=io.BytesIO();Image.fromarray(source).save(b,format="PNG")
+        photo=json.loads(self.request("/api/load",b.getvalue()))
+        region={"kind":"shadow","x":55/160,"y":60/120,"rx":20/160,"ry":15/120,"ref_x":105/160,"ref_y":60/120,"meters":1.5}
+        params={"token":photo["token"],"settings":{"grain":0},"regions":[region]}
+        result=json.loads(self.request("/api/process",json.dumps(params).encode()))
+        raw=base64.b64decode(result["shadow_map"].split(",",1)[1])
+        self.assertGreater(np.array(Image.open(io.BytesIO(raw))).max(),0)
+        exported=self.request("/api/export",json.dumps({**params,"variant":"flash","format":"png"}).encode())
+        out=np.array(Image.open(io.BytesIO(exported)))
+        self.assertGreater(int(out[60,55,0]),int(source[60,55,0]))
+        np.testing.assert_array_equal(out[:,90:],source[:,90:])
+        self.request("/api/clear",json.dumps({"token":photo["token"]}).encode())
 
     def test_depth_import_process_and_clear(self):
         b=io.BytesIO();Image.new("RGB",(160,120),(105,92,85)).save(b,format="PNG")

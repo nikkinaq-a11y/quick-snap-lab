@@ -1,0 +1,31 @@
+{
+  "version": 4,
+  "settings": {
+    "film": 1.0,
+    "warmth": 0.0,
+    "tint": 0.0,
+    "shadow_hue": 0.57,
+    "shadow_tint": 0.0,
+    "highlight_hue": 0.1,
+    "highlight_tint": 0.0,
+    "contrast": 0.0,
+    "saturation": 0.0,
+    "softness": 0.0,
+    "grain": 0.38,
+    "grain_size": 0.45,
+    "grain_color": 0.18,
+    "flash": 0.82,
+    "fill": 0.82,
+    "shadow_light": 0.75,
+    "ambient": 0.62,
+    "flash_warmth": 0.0,
+    "depth_enabled": 1.0,
+    "depth_near": 1.5,
+    "depth_far": 5.0,
+    "depth_mode": 0,
+    "normal_strength": 0.6,
+    "diagonal_fov": 84,
+    "seed": 42
+  },
+  "regions": []
+}
