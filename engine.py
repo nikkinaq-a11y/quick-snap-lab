@@ -1,27 +1,31 @@
 """QuickSnap Lab experimental deterministic photographic processing.
 
 Inputs/outputs are sRGB uint8 RGB. Light adjustments operate in linear RGB.
-This is an empirical starting point, not a measured film stock or true 3D relight.
+v0.2: density-domain stochastic grain and region-distance flash approximation.
+Not a measured film stock or true 3D relight.
 """
 from __future__ import annotations
 from dataclasses import dataclass, fields
 import numpy as np
 from scipy.ndimage import gaussian_filter
+from PIL import Image, ImageDraw
 
 LUMA = np.array([.2126, .7152, .0722], dtype=np.float32)
 
 @dataclass(frozen=True)
 class Settings:
-    film: float = .75
-    warmth: float = -.32
-    contrast: float = .30
-    saturation: float = .06
-    softness: float = .20
-    grain: float = .22
-    flash: float = .72
-    fill: float = .70
-    ambient: float = .52
-    flash_warmth: float = -.28
+    film: float = 1.0
+    warmth: float = 0.0
+    contrast: float = 0.0
+    saturation: float = 0.0
+    softness: float = 0.0
+    grain: float = .38
+    grain_size: float = .45
+    grain_color: float = .18
+    flash: float = .82
+    fill: float = .82
+    ambient: float = .62
+    flash_warmth: float = 0.0
     seed: int = 42
 
     @classmethod
@@ -60,54 +64,137 @@ def smoothstep(edge0, edge1, x):
     t = np.clip((x-edge0)/(edge1-edge0), 0, 1)
     return t*t*(3-2*t)
 
-def subject_mask(shape, regions):
-    """Feathered ellipses in normalized image coordinates; union, not sum."""
+def flash_fields(shape, regions):
+    """Coverage, inverse-square illumination and facial fill fields.
+
+    Distances are user-entered estimates in meters; the ellipse is a selection,
+    NOT a depth map, geometry estimate or a detected face. Merge by maximum.
+    """
     h,w = shape[:2]
     yy,xx = np.ogrid[0:h,0:w]
     xx=(xx.astype(np.float32)+.5)/w
     yy=(yy.astype(np.float32)+.5)/h
-    mask=np.zeros((h,w),dtype=np.float32)
+    coverage=np.zeros((h,w),dtype=np.float32)
+    incident=np.zeros_like(coverage)
+    face=np.zeros_like(coverage)
     for r in list(regions or [])[:24]:
         try:
-            cx,cy,rx,ry=(float(r[k]) for k in ("x","y","rx","ry"))
-            if not all(np.isfinite(v) for v in (cx,cy,rx,ry)): continue
-            cx,cy=np.clip(cx,0,1),np.clip(cy,0,1)
-            rx,ry=np.clip(rx,.015,1.5),np.clip(ry,.015,1.5)
-            weight=float(np.clip(float(r.get("weight",1)),0,1))
-            if not np.isfinite(weight): continue
-        except (KeyError, ValueError, TypeError):
+            weight=float(r.get("weight",1))
+            meters=float(r.get("meters",1.5))
+            if not all(np.isfinite(v) for v in (weight,meters)): continue
+            weight=float(np.clip(weight,0,1))
+            meters=float(np.clip(meters,1,8))
+            if "points" in r:
+                # A user-traced silhouette can follow the subject more accurately
+                # than ellipses and avoid relighting nearby walls in the selection.
+                points=r["points"]
+                if not isinstance(points,list) or not 3<=len(points)<=256: continue
+                pts=[(float(p["x"]),float(p["y"])) for p in points]
+                if not all(np.isfinite(v) for p in pts for v in p): continue
+                matte=Image.new("L",(w,h),0)
+                ImageDraw.Draw(matte).polygon([(round(np.clip(x,0,1)*(w-1)),round(np.clip(y,0,1)*(h-1))) for x,y in pts],fill=255)
+                ellipse=gaussian_filter(np.asarray(matte,dtype=np.float32)/255,
+                                        sigma=max(.65,min(h,w)*.006),mode="nearest")*weight
+            else:
+                cx,cy,rx,ry=(float(r[k]) for k in ("x","y","rx","ry"))
+                if not all(np.isfinite(v) for v in (cx,cy,rx,ry)): continue
+                cx,cy=np.clip(cx,0,1),np.clip(cy,0,1)
+                rx,ry=np.clip(rx,.015,1.5),np.clip(ry,.015,1.5)
+                rnorm=np.sqrt(((xx-cx)/rx)**2+((yy-cy)/ry)**2)
+                # Mostly flat center with a softened transition.
+                ellipse=(1-smoothstep(.72,1.13,rnorm))*weight
+        except (KeyError, ValueError, TypeError, AttributeError):
             continue
-        distance=np.sqrt(((xx-cx)/rx)**2+((yy-cy)/ry)**2)
-        ellipse=(1-smoothstep(.55,1.15,distance))*weight
-        np.maximum(mask,ellipse,out=mask)
-    return mask
+        beam=ellipse*(1.5/meters)**2
+        np.maximum(coverage,ellipse,out=coverage)
+        np.maximum(incident,beam,out=incident)
+        if r.get("kind")=="face":
+            np.maximum(face,beam,out=face)
+    return coverage,incident,face
+
+def subject_mask(shape, regions):
+    return flash_fields(shape,regions)[0]
 
 def flash_pass(rgb, s, regions):
-    mask=subject_mask(rgb.shape,regions)
-    if s.flash == 0 or not np.any(mask):
-        return rgb.copy(), mask
+    coverage,incident,face=flash_fields(rgb.shape,regions)
+    if s.flash == 0 or not np.any(incident):
+        return rgb.copy(), coverage
     x=srgb_to_linear(rgb)
     y=luma(x)
-    # Local contrast estimates are used to favor shadow fill, not to equalize skin.
-    local=gaussian_filter(y,sigma=max(1,min(y.shape)*.022),mode="reflect")
-    recess=np.clip((local-y)/(local+.035),0,1)
-    # An effective reflectance proxy. It cannot recover material albedo from one RGB photo.
-    shadow=np.clip(1-np.sqrt(np.maximum(y,0)),0,1)
-    delta_stops = s.flash*mask*(.52+s.fill*(.7*shadow+1.1*recess))
-    ambient_gain=np.exp2(-s.ambient*s.flash*(1-mask))
-    flash_gain=np.exp2(delta_stops)-1
-    # Small neutral/cool fill rather than a skin-specific recolor.
-    tint=np.array([1+.26*s.flash_warmth,1,1-.36*s.flash_warmth],dtype=np.float32)
-    lit=x*ambient_gain[...,None]+x*flash_gain[...,None]*tint
-    # Compress newly created highlights, keeping the source highlights intact where possible.
+    # Ambient exposure is reduced globally, as in a fixed-exposure camera.
+    # Then a separate frontal illumination term is added by region and distance.
+    ambient_gain=np.exp2(-2.1*s.ambient*s.flash)
+    flash_gain=np.exp2(1.45*s.flash)-1
+    # A local, band-limited proxy for directional shadows. The face selection
+    # specifically increases fill; local texture (notably eyes/lips/hair) remains.
+    # This cannot recover actual albedo, occlusion or existing light directions.
+    short=min(y.shape)
+    base=gaussian_filter(y,sigma=max(.8,short*.006),mode="reflect")
+    surround=gaussian_filter(base,sigma=max(1,short*.030),mode="reflect")
+    deficit=np.clip(np.log2((surround+.018)/(base+.018)),0,1.65)
+    deficit=gaussian_filter(deficit,sigma=max(.7,short*.0025),mode="reflect")
+    # Avoid treating very dark reflectance as a removable lighting shadow.
+    deficit*=smoothstep(.012,.085,base)
+    local_strength=np.maximum(.28*incident,face)
+    fill_factor=np.exp2(s.fill*1.35*deficit)-1
+    effective=incident+local_strength*fill_factor
+    tint=np.array([2**(.35*s.flash_warmth),1,2**(-.45*s.flash_warmth)],dtype=np.float32)
+    lit=x*ambient_gain+x*(flash_gain*effective)[...,None]*tint
+    # Preserve highlight color ratios and compress new overexposure smoothly.
     peak=lit.max(axis=-1)
-    old_peak=x.max(axis=-1)
-    shoulder=np.clip((peak-.78)/.22,0,1)
-    compressed=.78+.22*(1-np.exp(-np.maximum(peak-.78,0)/.22))
-    target=np.where(peak>.78,np.maximum(np.minimum(old_peak,peak),compressed),peak)
-    blend=shoulder*mask
-    lit*=((1-blend)+blend*target/np.maximum(peak,1e-6))[...,None]
-    return to_u8(linear_to_srgb(lit)), mask
+    original_peak=x.max(axis=-1)
+    knee=.76
+    rolled=knee+(1-knee)*(1-np.exp(-np.maximum(peak-knee,0)/(1-knee)))
+    target=np.where(peak>knee,np.maximum(np.minimum(original_peak,peak),rolled),peak)
+    lit*= (target/np.maximum(peak,1e-8))[...,None]
+    return to_u8(linear_to_srgb(lit)), coverage
+
+def _grain_field(rng, shape, sigma):
+    """Two spatial scales approximate dye-cloud texture and small clusters."""
+    field=gaussian_filter(rng.standard_normal(shape,dtype=np.float32),sigma,mode="reflect")
+    field/=max(float(field.std()),1e-6)
+    cluster=gaussian_filter(rng.standard_normal(shape,dtype=np.float32),sigma*2.15,mode="reflect")
+    cluster/=max(float(cluster.std()),1e-6)
+    field=field*.84+cluster*.54
+    field-=field.mean()
+    field/=max(float(field.std()),1e-6)
+    return field
+
+def grain_linear(x, s):
+    """Approximate positive-scan density fluctuations, not a measured emulsion.
+
+    Apply correlated stochastic fluctuations in log-transmittance (exposure
+    stops), with exposure-dependent amplitude and weak separate color layers.
+    Grain radii scale with frame dimensions rather than staying one pixel wide.
+    """
+    if not s.grain: return x.copy()
+    rng=np.random.default_rng(s.seed)
+    shape=x.shape[:2]
+    sigma=max(.25,(.38+1.75*s.grain_size)*max(shape)/2000)
+    y=luma(x)
+    # Less grain in near-white highlights; exact black stays black.
+    weight=.32+.68*(1-smoothstep(.27,.94,y))
+    spread=.34*s.grain*weight
+    shared=_grain_field(rng,shape,sigma)
+    shared*=spread
+    # Center the multiplicative distribution in linear light to limit bias.
+    shared-=.5*np.log(2)*spread**2
+    out=np.empty_like(x)
+    for c in range(3):
+        if s.grain_color:
+            layer_spread=spread*.55*s.grain_color
+            z=_grain_field(rng,shape,sigma*(.94+.10*c))*layer_spread
+            z-=.5*np.log(2)*layer_spread**2
+            out[...,c]=x[...,c]*np.exp2(shared+z)
+        else:
+            out[...,c]=x[...,c]*np.exp2(shared)
+    return np.clip(out,0,1)
+
+def grain_pass(rgb,s):
+    if not s.film or not s.grain: return rgb.copy()
+    x=srgb_to_linear(rgb)
+    noisy=linear_to_srgb(grain_linear(x,s))
+    return to_u8((1-s.film)*(np.asarray(rgb,dtype=np.float32)/255)+s.film*noisy)
 
 def film_pass(rgb, s):
     if s.film==0:
@@ -131,19 +218,9 @@ def film_pass(rgb, s):
         blurred=gaussian_filter(encoded,sigma=(sig,sig,0),mode="reflect")
         encoded=encoded*(1-.34*s.softness)+blurred*(.34*s.softness)
     if s.grain:
-        rng=np.random.default_rng(s.seed)
-        h,w=rgb.shape[:2]
-        # Correlated, seeded, brightness-dependent noise; exploratory grain model.
-        sigma=max(.45,min(h,w)/2200*.9)
-        noise=gaussian_filter(rng.standard_normal((h,w),dtype=np.float32),sigma=sigma,mode="reflect")
-        noise/=max(float(noise.std()),1e-6)
-        yl=luma(encoded)
-        weight=.28+.72*np.sqrt(np.clip(4*yl*(1-yl),0,1))
-        encoded+=noise[...,None]*(s.grain*.024*weight)[...,None]
-        if s.grain>.01:
-            for c in range(3):
-                chroma=gaussian_filter(rng.standard_normal((h,w),dtype=np.float32),sigma=sigma,mode="reflect")
-                encoded[...,c]+=chroma*s.grain*.004*weight
+        # Decode the optical/color result back into linear light before grain.
+        linear=np.where(encoded<=.04045,encoded/12.92,((encoded+.055)/1.055)**2.4).astype(np.float32)
+        encoded=linear_to_srgb(grain_linear(linear,s))
     original=np.asarray(rgb,dtype=np.float32)/255
     return to_u8(original*(1-s.film)+np.clip(encoded,0,1)*s.film)
 
@@ -151,6 +228,7 @@ def render(rgb, settings=None, regions=None, variant="both"):
     s=settings if isinstance(settings,Settings) else Settings.from_dict(settings)
     if variant=="original": return rgb.copy()
     if variant=="film":return film_pass(rgb,s)
+    if variant=="grain":return grain_pass(rgb,s)
     if variant=="mask":return to_u8(subject_mask(rgb.shape,regions))
     flashed,_=flash_pass(rgb,s,regions)
     if variant=="flash":return flashed

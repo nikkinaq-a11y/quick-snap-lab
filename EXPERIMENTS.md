@@ -5,3 +5,10 @@
 - The UI JavaScript syntax was checked. Browser interaction testing could not be completed in the development environment because its Chromium executable was unavailable. Run the UI on a local computer to verify pointer masking, slider interactions, save/load and display.
 - Next compare the first test with authentic reference scans, select more/less color correction and lighting based on feedback, and collect matched flash/no-flash photos. Then use real depth or explicitly labeled estimated geometry.
 - No images or personal data are committed in this repository.
+
+# V0.2 — grain and flash
+- User feedback rejected an exaggerated external film simulation and prioritized grain and flash over warmth. Color controls default to zero, and no external film color transform is used.
+- Grain is an exposure-dependent, seeded, two-scale field in approximate log-transmittance space, with partly independent RGB fluctuations. This is not a fitted physical emulsion model. At the current default, mean absolute RGB code-value changes on two unpaired private inputs were about 2.8 and 3.1 on a 0–255 scale. Grain is visible more readily at full resolution; comparison size and resampling influence appearance.
+- Manual subject outlines plus face regions and estimated distances give visible foreground illumination and ambient reduction. On those same two inputs the flash-only mean absolute changes were about 25.7 and 25.7 levels. These values demonstrate nontrivial processing, not similarity to actual QuickSnap scans. Existing ambient shadows and color cast remain; no new physical speculars or geometry-derived cast shadows are generated. Selection inaccuracies may create edge transitions.
+- Unit tests check distance response (fourfold incident intensity at half the distance), face-fill behavior, grain amplitude and correlation, deterministic seed, disabled-pass identity, mask polygons, and local HTTP process/export. 16 tests passed. UI JavaScript passed syntax validation; interactive browser testing still pending.
+- Full-size private comparison files remain outside the Git repository.

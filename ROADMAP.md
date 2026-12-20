@@ -1,10 +1,12 @@
 # Roadmap
 - [x] Independent film and approximate flash processing
 - [x] Four-way local comparison, adjustable controls, manual region editor, reference gallery, export
-- [ ] User review of test outputs; adjust default grade and fill
-- [ ] Matched iPhone/QuickSnap indoor and daylight captures; measure color/contrast and grain
+- [x] v0.2: neutral default color; two-scale seeded grain amount, size and color controls
+- [x] v0.2: manually estimated inverse-square flash distance, ambient exposure, face shadow regions, silhouette outlines
+- [ ] User review of v0.2 test outputs; measure which grain/lighting strengths feel authentic
+- [ ] Matched iPhone/QuickSnap indoor and daylight captures; measure grain, exposure and flash ratios
 - [ ] Face/person masking without geometry changes
 - [ ] Apple embedded depth/disparity extraction and provenance
 - [ ] Monocular estimated depth fallback and surface-normal-aware relighting
-- [ ] Realistic film emulsion and optical calibration, benchmark against Spektrafilm
+- [ ] Optical/scan calibration and optional subtle film color transform
 - [ ] Batch editing and native or Photoshop integration
